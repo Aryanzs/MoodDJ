@@ -18,7 +18,7 @@ const MOOD_THEMES = {
   neutral:   { gradient:'from-green-400 via-teal-500 to-cyan-600',    accentText:'text-green-400',  accentChipBg:'bg-green-400/20',  accentChipBgHover:'hover:bg-green-400/30',  accentBorder:'border-green-500/30',  softBg:'bg-green-500/10' },
 };
 
-export default function SpotifyPlayer({ currentMood = 'neutral', expressions = null }) {
+export default function SpotifyPlayer({ playlistMood = 'neutral', detectedMood = 'neutral', expressions = null }) {
   // ---- Auth/User ----
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -46,7 +46,7 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
   const progressTimer = useRef(null);
   const pollTimer = useRef(null);
 
-  const theme = MOOD_THEMES[currentMood] || MOOD_THEMES.neutral;
+  const theme = MOOD_THEMES[playlistMood] || MOOD_THEMES.neutral;
 
   // ---- Auth ----
   const handleSpotifyLogin = async () => {
@@ -115,13 +115,14 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
   };
 
   // ---- Tracks by mood ----
-  const fetchMoodTracks = async (mood) => {
+  const fetchMoodTracks = async (mood, options = {}) => {
+    const { force = false, resetTrack = false } = options;
     if (!user || !mood) return;
     // cache first
-    if (trackCache.current.has(mood)) {
+    if (!force && trackCache.current.has(mood)) {
       const cached = trackCache.current.get(mood);
       setTracks(cached);
-      if (cached.length && !currentTrack) {
+      if (cached.length && (resetTrack || !currentTrack)) {
         setCurrentTrack(cached[0]);
         setDuration(cached[0].duration);
         setCurrentTime(0);
@@ -147,7 +148,7 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
       const list = normalizeTracks(data);
       trackCache.current.set(mood, list);
       setTracks(list);
-      if (list.length && !currentTrack) {
+      if (list.length && (resetTrack || !currentTrack)) {
         setCurrentTrack(list[0]);
         setDuration(list[0].duration);
         setCurrentTime(0);
@@ -285,12 +286,12 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
   useEffect(() => { fetchUserProfile(); }, []);
   useEffect(() => {
     if (!user) return;
-    if (currentMood && currentMood !== lastMoodFetched.current) {
-      lastMoodFetched.current = currentMood;
-      const t = setTimeout(() => fetchMoodTracks(currentMood), 250);
+    if (playlistMood && playlistMood !== lastMoodFetched.current) {
+      lastMoodFetched.current = playlistMood;
+      const t = setTimeout(() => fetchMoodTracks(playlistMood, { resetTrack: true }), 250);
       return () => clearTimeout(t);
     }
-  }, [currentMood, user]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [playlistMood, user]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     startPollingPlayer();
     return () => { stopPollingPlayer(); stopProgress(); };
@@ -340,7 +341,7 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
             </div>
             <div>
               <h2 className="text-2xl font-bold">Spotify Player</h2>
-              <p className="text-white/80">Music for your {currentMood} mood</p>
+              <p className="text-white/80">Music for your {playlistMood} mood</p>
             </div>
           </div>
 
@@ -474,7 +475,7 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
           {/* Track actions */}
           <div className="flex gap-3 justify-center">
             <button
-              onClick={() => fetchMoodTracks(currentMood)}
+              onClick={() => fetchMoodTracks(playlistMood, { force: true })}
               disabled={trackLoading}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors font-medium ${theme.accentChipBg} ${theme.accentChipBgHover} ${theme.accentText} disabled:opacity-50 disabled:cursor-not-allowed`}
               title="Refresh Tracks"
@@ -500,7 +501,7 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
             <div className="p-4">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-bold text-white">
-                  {currentMood.charAt(0).toUpperCase() + currentMood.slice(1)} Playlist
+                  {playlistMood.charAt(0).toUpperCase() + playlistMood.slice(1)} Playlist
                 </h3>
                 <div className={`px-3 py-1 rounded-full text-sm font-medium ${theme.accentChipBg} ${theme.accentText}`}>
                   {tracks.length} tracks
@@ -512,7 +513,7 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
                   <Music className="w-12 h-12 text-gray-600 mx-auto mb-3" />
                   <p className="text-gray-400">No tracks loaded</p>
                   <button
-                    onClick={() => fetchMoodTracks(currentMood)}
+                    onClick={() => fetchMoodTracks(playlistMood, { force: true })}
                     className="mt-3 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
                   >
                     Load Tracks
@@ -569,8 +570,8 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
           <div className="text-sm text-gray-400">Tracks</div>
         </div>
         <div className={`rounded-xl p-4 text-center border ${theme.softBg} ${theme.accentBorder}`}>
-          <div className={`text-2xl font-bold capitalize ${theme.accentText}`}>{currentMood}</div>
-          <div className="text-sm text-gray-400">Current Mood</div>
+          <div className={`text-2xl font-bold capitalize ${theme.accentText}`}>{playlistMood}</div>
+          <div className="text-sm text-gray-400">Playlist Mood</div>
         </div>
         <div className={`rounded-xl p-4 text-center border ${theme.softBg} ${theme.accentBorder}`}>
           <div className={`text-2xl font-bold ${theme.accentText}`}>
@@ -579,6 +580,12 @@ export default function SpotifyPlayer({ currentMood = 'neutral', expressions = n
           <div className="text-sm text-gray-400">Confidence</div>
         </div>
       </div>
+      {detectedMood !== playlistMood && (
+        <div className="text-sm text-gray-400 text-center">
+          Detected mood is <span className="capitalize text-white">{detectedMood}</span>. Playlist is set to{' '}
+          <span className="capitalize text-white">{playlistMood}</span>.
+        </div>
+      )}
     </div>
   );
 }

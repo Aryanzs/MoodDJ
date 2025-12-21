@@ -5,10 +5,13 @@ import * as faceapi from '@vladmandic/face-api';
 
 // === Tuning knobs ===
 const FPS = 6;                 // desired analysis FPS (fallback if rVFC not supported)
-const EMA_ALPHA = 0.4;         // smoothing factor (0..1)
-const MIN_DOMINANCE = 0.15;    // dominant prob minus 2nd best
-const MIN_CONF = 0.5;          // dominant prob must exceed this
-const STABLE_FRAMES = 12;      // frames required before mood lock (~2s at 6fps)
+const EMA_ALPHA = 0.45;        // smoothing factor (0..1)
+const MIN_DOMINANCE = 0.12;    // dominant prob minus 2nd best
+const MIN_CONF = 0.45;         // dominant prob must exceed this
+const STABLE_FRAMES = 12;      // frames for streak display (~2s at 6fps)
+const VOTE_WINDOW = 18;        // rolling vote window for stability
+const VOTE_RATIO = 0.6;        // majority required to lock mood
+const NO_FACE_RESET = 24;      // frames before clearing votes when no face
 const UI_HZ = 4;               // max UI updates per second (avoid thrash)
 
 // TinyFaceDetector options (fast + stable)
@@ -71,6 +74,9 @@ export default function MoodDetection({ onMoodChange, onExpressionsChange }) {
   const emaRef = useRef(null);
   const dominantStreak = useRef(0);
   const currentCandidate = useRef('neutral');
+  const moodWindow = useRef([]);
+  const stableMoodRef = useRef('neutral');
+  const noFaceFrames = useRef(0);
   const lastUiPushTs = useRef(0);
 
   // Load models once
@@ -217,6 +223,7 @@ export default function MoodDetection({ onMoodChange, onExpressionsChange }) {
 
         const expressions = det?.expressions || null;
         if (expressions) {
+          noFaceFrames.current = 0;
           // EMA smoothing
           if (!emaRef.current) {
             emaRef.current = { ...expressions };
@@ -246,9 +253,23 @@ export default function MoodDetection({ onMoodChange, onExpressionsChange }) {
               currentCandidate.current = candidateMood;
               dominantStreak.current = 1;
             }
-            if (dominantStreak.current >= STABLE_FRAMES && stableMood !== candidateMood) {
-              setStableMood(candidateMood);
-              onMoodChange?.(candidateMood);
+            moodWindow.current.push(candidateMood);
+            if (moodWindow.current.length > VOTE_WINDOW) {
+              moodWindow.current.shift();
+            }
+
+            const counts = moodWindow.current.reduce((acc, mood) => {
+              acc[mood] = (acc[mood] || 0) + 1;
+              return acc;
+            }, {});
+            const [topMood, topCount] = Object.entries(counts)
+              .sort((a, b) => b[1] - a[1])[0];
+            const voteRatio = topCount / moodWindow.current.length;
+
+            if (voteRatio >= VOTE_RATIO && stableMoodRef.current !== topMood) {
+              stableMoodRef.current = topMood;
+              setStableMood(topMood);
+              onMoodChange?.(topMood);
             }
           } else {
             // gentle decay rather than reset
@@ -280,8 +301,17 @@ export default function MoodDetection({ onMoodChange, onExpressionsChange }) {
             onExpressionsChange?.({ ...(emaRef.current || {}) });
           }
         } else {
-          // No face: slowly decay streak so mood doesn't flip-flop
+          // No face: slowly decay streak and eventually clear votes
           dominantStreak.current = Math.max(0, dominantStreak.current - 1);
+          noFaceFrames.current += 1;
+          if (noFaceFrames.current > NO_FACE_RESET) {
+            moodWindow.current = [];
+            if (stableMoodRef.current !== 'neutral') {
+              stableMoodRef.current = 'neutral';
+              setStableMood('neutral');
+              onMoodChange?.('neutral');
+            }
+          }
         }
       } catch {
         // ignore per-frame errors
@@ -292,7 +322,7 @@ export default function MoodDetection({ onMoodChange, onExpressionsChange }) {
 
     scheduleNext();
     return () => stopLoop();
-  }, [modelsReady, cameraReady, onMoodChange, onExpressionsChange, stableMood]);
+  }, [modelsReady, cameraReady, onMoodChange, onExpressionsChange]);
 
   // Derived UI lists/progress
   const expressionsList = useMemo(() => {
