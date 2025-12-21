@@ -1,5 +1,5 @@
 // src/components/MoodDJ.jsx
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Music, Brain, Zap, TrendingUp, Activity, Sparkles } from 'lucide-react';
 import MoodDetection from './MoodDetection';
 import SpotifyPlayer from './SpotifyPlayer';
@@ -27,18 +27,26 @@ const GRADIENT_BACKGROUNDS = {
 export default function MoodDJ() {
   // Core state
   const [currentMood, setCurrentMood] = useState('neutral');
+  const [playlistMood, setPlaylistMood] = useState('neutral');
   const [expressions, setExpressions] = useState(null);
   const [moodHistory, setMoodHistory] = useState([]); // [{mood, timestamp, confidence}]
   const [sessionStart] = useState(() => Date.now());
   const [moodChanges, setMoodChanges] = useState(0);
+  const [autoSwitchPlaylist, setAutoSwitchPlaylist] = useState(true);
+  const [moodNotice, setMoodNotice] = useState(null);
 
   // UI state
   const [activeView, setActiveView] = useState('dashboard'); // 'dashboard' | 'detection' | 'player'
   const [animateTransition, setAnimateTransition] = useState(false);
   const [nowTs, setNowTs] = useState(Date.now()); // tick for session timer
+  const pulseTimerRef = useRef(null);
+  const noticeTimerRef = useRef(null);
 
   // ---- Derived values ----
   const currentMoodData = MOOD_ANALYTICS[currentMood] || MOOD_ANALYTICS.neutral;
+  const noticeMoodData = moodNotice
+    ? (MOOD_ANALYTICS[moodNotice.mood] || MOOD_ANALYTICS.neutral)
+    : null;
 
   const topMood = useMemo(() => {
     if (!moodHistory.length) return 'neutral';
@@ -75,6 +83,21 @@ export default function MoodDJ() {
     document.title = `MoodDJ — ${currentMood}`;
   }, [currentMood]);
 
+  useEffect(() => {
+    if (!moodNotice) return;
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      setMoodNotice(null);
+    }, 9000);
+    return () => clearTimeout(noticeTimerRef.current);
+  }, [moodNotice]);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+    };
+  }, []);
+
   // ---- Handlers passed to MoodDetection ----
   const handleExpressionsChange = useCallback((newExpressions) => {
     setExpressions(newExpressions);
@@ -85,7 +108,8 @@ export default function MoodDJ() {
 
     // subtle pulse on change
     setAnimateTransition(true);
-    const cancelPulse = setTimeout(() => setAnimateTransition(false), 450);
+    if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = setTimeout(() => setAnimateTransition(false), 450);
 
     // compute confidence snapshot from the latest expressions (if any)
     const conf = expressions
@@ -104,8 +128,15 @@ export default function MoodDJ() {
     // update current mood last so downstream UI reads fresh values
     setCurrentMood(newMood);
 
-    return () => clearTimeout(cancelPulse);
-  }, [currentMood, expressions]);
+    if (autoSwitchPlaylist) {
+      setPlaylistMood(newMood);
+    }
+    setMoodNotice({
+      id: Date.now(),
+      mood: newMood,
+      autoApplied: autoSwitchPlaylist,
+    });
+  }, [currentMood, expressions, autoSwitchPlaylist]);
 
   // ---- Helpers ----
   const timeAgo = (ts) => {
@@ -170,6 +201,42 @@ export default function MoodDJ() {
 
       {/* Main */}
       <main className="relative z-10 max-w-7xl mx-auto px-6 py-8">
+        {moodNotice && (
+          <div className="mb-6 bg-gray-900/70 border border-blue-500/40 rounded-2xl p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between shadow-lg">
+            <div className="flex items-center gap-3">
+              <span className="text-2xl">{noticeMoodData?.emoji}</span>
+              <div>
+                <div className="text-white font-semibold">
+                  New mood detected: <span className="capitalize">{moodNotice.mood}</span>
+                </div>
+                <div className="text-sm text-gray-400">
+                  {moodNotice.autoApplied
+                    ? 'Playlist updated automatically.'
+                    : 'Want to switch the playlist to match?'}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {!moodNotice.autoApplied && (
+                <button
+                  onClick={() => {
+                    setPlaylistMood(moodNotice.mood);
+                    setMoodNotice(null);
+                  }}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors"
+                >
+                  Switch playlist
+                </button>
+              )}
+              <button
+                onClick={() => setMoodNotice(null)}
+                className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-white text-sm font-medium transition-colors"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {/* DASHBOARD */}
         {activeView === 'dashboard' && (
           <div className="space-y-8">
@@ -300,7 +367,7 @@ export default function MoodDJ() {
                   <div className="w-16 h-16 bg-gradient-to-br from-green-400 to-teal-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
                     <Music className="w-8 h-8 text-white" />
                   </div>
-                  <p className="text-gray-300 font-medium">Playing {currentMood} music</p>
+                  <p className="text-gray-300 font-medium">Playing {playlistMood} music</p>
                   <p className="text-sm text-gray-500">Mood-matched recommendations</p>
                 </div>
               </div>
@@ -308,7 +375,7 @@ export default function MoodDJ() {
           </div>
         )}
 
-        {/* DETECTION (kept mounted always; only visible here) */}
+        {/* DETECTION (kept mounted; only visible when selected) */}
         <section className={activeView === 'detection' ? '' : 'hidden'}>
           <MoodDetection
             onMoodChange={handleMoodChange}
@@ -319,18 +386,37 @@ export default function MoodDJ() {
         {/* PLAYER */}
         {activeView === 'player' && (
           <section>
-            <SpotifyPlayer currentMood={currentMood} expressions={expressions} />
+            <div className="mb-6 bg-gray-900/60 backdrop-blur-lg rounded-2xl p-6 border border-gray-700/50 shadow-2xl">
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <h3 className="text-xl font-bold text-white">Playlist Control</h3>
+                  <p className="text-sm text-gray-400">
+                    Detected mood: <span className="capitalize text-white">{currentMood}</span> ·
+                    Playlist mood: <span className="capitalize text-white">{playlistMood}</span>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={() => setPlaylistMood(currentMood)}
+                    disabled={playlistMood === currentMood}
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-400 text-white text-sm font-medium transition-colors"
+                  >
+                    Sync playlist to detected mood
+                  </button>
+                  <label className="flex items-center gap-2 text-sm text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={autoSwitchPlaylist}
+                      onChange={(e) => setAutoSwitchPlaylist(e.target.checked)}
+                      className="accent-blue-500"
+                    />
+                    Auto-switch on mood change
+                  </label>
+                </div>
+              </div>
+            </div>
+            <SpotifyPlayer playlistMood={playlistMood} detectedMood={currentMood} expressions={expressions} />
           </section>
-        )}
-
-        {/* IMPORTANT: Keep the detector mounted even when not visible to ensure continuous analysis */}
-        {activeView !== 'detection' && (
-          <div className="sr-only">
-            <MoodDetection
-              onMoodChange={handleMoodChange}
-              onExpressionsChange={handleExpressionsChange}
-            />
-          </div>
         )}
       </main>
 
